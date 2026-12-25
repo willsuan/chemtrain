@@ -108,7 +108,8 @@ def init_traj_mean_fn(quantity_key) -> TrajFn:
 
 def _weighted_mean(quantity_traj, weights):
     if weights is not None:
-        weights *= weights.size
+        # NumPy weights may be shared by several observables.
+        weights = weights * weights.size
         quantity_traj = (quantity_traj.T * weights).T
     return jnp.mean(quantity_traj, axis=0)
 
@@ -251,8 +252,24 @@ def init_free_energy(kT, pressure=None, **kwargs):
     return compute_fn
 
 
+def _heat_capacity(energy, state_dict, weights, mean_kwargs, volume=None):
+    """Compute the fluctuations about the reweighted mean."""
+    def mean(values):
+        if weights is None:
+            return jnp.mean(values, axis=0)
+        return _traj_mean(values, weights, **mean_kwargs)
+
+    # Center each term before combining them so small volume fluctuations
+    # survive a large energy offset. Correct for rounding in the first mean.
+    delta = energy - mean(energy)
+    if volume is not None:
+        delta += state_dict['pressure'] * (volume - mean(volume))
+    fluctuation = mean((delta - mean(delta)) ** 2)
+    return 0.5 * state_dict['dof'] + fluctuation / state_dict['kT'] ** 2
+
+
 def init_heat_capacity_nvt(kT, dof, **kwargs):
-    """Returns the specific heat capacity of a system in the NPT ensemble via
+    """Returns the specific heat capacity of a system in the NVT ensemble via
      the fluctuation formula.
 
      The specific heat capacity is returned in units of the Boltzmann constant.
@@ -274,14 +291,7 @@ def init_heat_capacity_nvt(kT, dof, **kwargs):
     @dynamic_statepoint({'kT': kT, 'dof': dof})
     def specific_heat_capacity_fn(quantity_trajs, state_dict, weights=None):
         energy = quantity_trajs['energy']
-        if weights is None:
-            weights = jnp.ones_like(energy) / energy.size
-
-        fluctuation = _traj_mean(energy ** 2, weights, **kwargs)
-        fluctuation -= _traj_mean(energy, weights, **kwargs) ** 2
-
-        c_v = (0.5 * state_dict['dof'] + fluctuation / state_dict['kT'] ** 2)
-        return c_v
+        return _heat_capacity(energy, state_dict, weights, kwargs)
     return specific_heat_capacity_fn
 
 
@@ -311,13 +321,8 @@ def init_heat_capacity_npt(kT, dof, pressure, **kwargs):
         volume_traj = quantity_traj['volume']
         energy_traj = quantity_traj['energy']
 
-        enthalpy = energy_traj + volume_traj * state_dict['pressure']
-
-        fluctuation = _traj_mean(enthalpy ** 2, weights, **kwargs)
-        fluctuation -= _traj_mean(enthalpy, weights, **kwargs) ** 2
-
-        cp = (0.5 * state_dict['dof'] + fluctuation / state_dict['kT'] ** 2)
-        return cp
+        return _heat_capacity(energy_traj, state_dict, weights, kwargs,
+                              volume=volume_traj)
     return cp_fn
 
 

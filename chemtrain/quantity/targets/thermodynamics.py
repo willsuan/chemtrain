@@ -139,9 +139,9 @@ def init_volume_target(gamma: float = 1.0,
         else:
             target_dict = None
 
-        compute_fns = custom_quantity.volume_npt
-
-        return target_dict, compute_fns
+        # The heat-capacity target may already have requested this quantity.
+        compute_fns.setdefault('volume', custom_quantity.volume)
+        return target_dict, None
     return initialize
 
 def init_heat_capacity_nvt(gamma: float = 1.0,
@@ -159,7 +159,7 @@ def init_heat_capacity_nvt(gamma: float = 1.0,
             dof = 3 * init_args['r_init'].shape[-2]
 
         traj_fn = observables.init_heat_capacity_nvt(
-            kbt=init_args['kbt'], dof=dof, linearized=linearized)
+            kT=init_args['kT'], dof=dof, linearized=linearized)
 
         target_dict = {
             'target': target, 'gamma': gamma,
@@ -180,13 +180,14 @@ def init_heat_capacity_npt(gamma: float = 1.0,
         r_init = init_args.pop('r_init', None)
         if dof is None:
             assert r_init is not None, (
-                "Cv Requires one of 'dof' or 'r_init' as init args.")
+                "Cp requires one of 'dof' or 'r_init' as init args.")
 
             # Get the degrees of freedom via the number of particles
             dof = 3 * r_init.shape[-2]
         init_args['dof'] = dof
 
-        traj_fn = observables.init_heat_capacity_nvt(
+        compute_fns.setdefault('volume', custom_quantity.volume)
+        traj_fn = observables.init_heat_capacity_npt(
             **init_args, linearized=linearized)
 
         target_dict = {
